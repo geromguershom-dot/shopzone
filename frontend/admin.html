@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Admin Panel — ShopZone</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+<nav class="navbar">
+  <div class="navbar-brand">Shop<span>Zone</span> <small style="font-size:0.7rem;color:var(--text-muted);margin-left:8px;">Admin Panel</small></div>
+  <div class="navbar-right">
+    <div class="user-badge" id="userBadge">Loading... <span class="role-tag">admin</span></div>
+    <button class="btn btn-danger btn-sm" onclick="logout()">Logout</button>
+  </div>
+</nav>
+
+<div class="page-container">
+
+  <!-- Stats -->
+  <div class="page-header">
+    <h1>Dashboard</h1>
+    <p>Manage products and orders.</p>
+  </div>
+
+  <div class="stats-grid" id="statsGrid">
+    <div class="stat-card"><div class="stat-value" id="statTotal">—</div><div class="stat-label">Products</div></div>
+    <div class="stat-card"><div class="stat-value" id="statStock">—</div><div class="stat-label">Total Stock</div></div>
+    <div class="stat-card"><div class="stat-value" id="statPrice">—</div><div class="stat-label">Avg Price</div></div>
+    <div class="stat-card"><div class="stat-value" id="statCats">—</div><div class="stat-label">Categories</div></div>
+  </div>
+
+  <div class="alert alert-error" id="errorAlert"></div>
+  <div class="alert alert-success" id="successAlert"></div>
+
+  <!-- Tabs -->
+  <div class="tabs">
+    <button class="tab active" onclick="switchTab('products')">Products</button>
+    <button class="tab" onclick="switchTab('orders')">All Orders</button>
+  </div>
+
+  <!-- Products tab -->
+  <div id="tab-products">
+    <div style="display:flex;justify-content:flex-end;margin-bottom:16px;">
+      <button class="btn btn-primary" onclick="openAddProduct()">+ Add Product</button>
+    </div>
+    <div class="table-wrapper">
+      <table class="data-table" id="productsTable">
+        <thead><tr><th>ID</th><th>Name</th><th>Category</th><th>Price</th><th>Stock</th><th>Actions</th></tr></thead>
+        <tbody id="productsBody"><tr><td colspan="6">Loading...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Orders tab -->
+  <div id="tab-orders" style="display:none;">
+    <div class="table-wrapper">
+      <table class="data-table" id="ordersTable">
+        <thead><tr><th>ID</th><th>User</th><th>Items</th><th>Total</th><th>Status</th><th>Date</th><th>Action</th></tr></thead>
+        <tbody id="ordersBody"><tr><td colspan="7">Loading...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+
+<!-- Add/Edit Product Modal -->
+<div class="modal-overlay" id="productModal" style="display:none;">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="modalTitle">Add Product</h3>
+      <button onclick="closeProductModal()" class="modal-close">✕</button>
+    </div>
+    <div class="form-group"><label>Name</label><input id="pName" class="form-control" /></div>
+    <div class="form-group"><label>Category</label><input id="pCategory" class="form-control" /></div>
+    <div class="form-group"><label>Price</label><input id="pPrice" type="number" step="0.01" class="form-control" /></div>
+    <div class="form-group"><label>Stock</label><input id="pStock" type="number" class="form-control" /></div>
+    <div class="form-group"><label>Description</label><input id="pDesc" class="form-control" /></div>
+    <button class="btn btn-primary btn-block" onclick="saveProduct()">Save</button>
+  </div>
+</div>
+
+<script>
+  const AUTH_API = 'http://localhost:3000';
+  const PRODUCTS_API = 'http://localhost:4000';
+
+  const token = localStorage.getItem('token');
+  const user = JSON.parse(localStorage.getItem('user') || 'null');
+  if (!token || !user || user.role !== 'admin') window.location.href = 'login.html';
+
+  document.getElementById('userBadge').innerHTML = `${user.name} <span class="role-tag">admin</span>`;
+
+  function logout() { localStorage.clear(); window.location.href = 'login.html'; }
+  function authHeaders() { return { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }; }
+
+  function showError(msg) {
+    const el = document.getElementById('errorAlert');
+    el.textContent = msg; el.style.display = 'block';
+    document.getElementById('successAlert').style.display = 'none';
+    setTimeout(() => el.style.display = 'none', 5000);
+  }
+  function showSuccess(msg) {
+    const el = document.getElementById('successAlert');
+    el.textContent = msg; el.style.display = 'block';
+    document.getElementById('errorAlert').style.display = 'none';
+    setTimeout(() => el.style.display = 'none', 4000);
+  }
+
+  function switchTab(tab) {
+    document.getElementById('tab-products').style.display = tab === 'products' ? 'block' : 'none';
+    document.getElementById('tab-orders').style.display = tab === 'orders' ? 'block' : 'none';
+    document.querySelectorAll('.tab').forEach((t, i) => t.classList.toggle('active', (i === 0) === (tab === 'products')));
+    if (tab === 'orders') loadOrders();
+  }
+
+  // Load stats
+  async function loadStats() {
+    try {
+      const res = await fetch(`${PRODUCTS_API}/api/products/stats`);
+      const s = await res.json();
+      document.getElementById('statTotal').textContent = s.total;
+      document.getElementById('statStock').textContent = s.totalStock;
+      document.getElementById('statPrice').textContent = `$${s.avgPrice}`;
+      document.getElementById('statCats').textContent = s.categories;
+    } catch (e) {}
+  }
+
+  // Load products
+  async function loadProducts() {
+    try {
+      const res = await fetch(`${PRODUCTS_API}/api/products`);
+      const products = await res.json();
+      const tbody = document.getElementById('productsBody');
+      tbody.innerHTML = products.map(p => `
+        <tr>
+          <td>${p.id}</td>
+          <td>${p.name}</td>
+          <td>${p.category || '—'}</td>
+          <td>$${p.price.toFixed(2)}</td>
+          <td>${p.stock}</td>
+          <td>
+            <button class="btn btn-sm btn-outline" onclick="editProduct(${JSON.stringify(p).replace(/"/g,'&quot;')})">Edit</button>
+            <button class="btn btn-sm btn-danger" onclick="deleteProduct(${p.id})">Delete</button>
+          </td>
+        </tr>
+      `).join('');
+    } catch (e) {
+      document.getElementById('productsBody').innerHTML = '<tr><td colspan="6" style="color:red">Could not load products.</td></tr>';
+    }
+  }
+
+  // Load orders
+  async function loadOrders() {
+    try {
+      const res = await fetch(`${PRODUCTS_API}/api/orders`, { headers: authHeaders() });
+      const orders = await res.json();
+      const tbody = document.getElementById('ordersBody');
+      if (!orders.length) { tbody.innerHTML = '<tr><td colspan="7">No orders yet.</td></tr>'; return; }
+      tbody.innerHTML = orders.map(o => `
+        <tr>
+          <td>#${o.id}</td>
+          <td>User ${o.userId}</td>
+          <td>${o.items.map(i => `${i.name}×${i.quantity}`).join(', ')}</td>
+          <td>$${o.total}</td>
+          <td>
+            <select onchange="updateStatus(${o.id}, this.value)" class="form-control" style="padding:4px;font-size:0.85rem;">
+              ${['pending','confirmed','shipped','delivered','cancelled'].map(s =>
+                `<option value="${s}" ${o.status === s ? 'selected' : ''}>${s}</option>`
+              ).join('')}
+            </select>
+          </td>
+          <td>${new Date(o.createdAt).toLocaleDateString()}</td>
+          <td><span class="status-badge status-${o.status}">${o.status}</span></td>
+        </tr>
+      `).join('');
+    } catch (e) {
+      document.getElementById('ordersBody').innerHTML = '<tr><td colspan="7" style="color:red">Could not load orders.</td></tr>';
+    }
+  }
+
+  async function updateStatus(id, status) {
+    try {
+      const res = await fetch(`${PRODUCTS_API}/api/orders/${id}/status`, {
+        method: 'PATCH', headers: authHeaders(), body: JSON.stringify({ status })
+      });
+      if (!res.ok) throw new Error('Failed to update status.');
+      showSuccess(`Order #${id} status updated to "${status}"`);
+    } catch (err) { showError(err.message); }
+  }
+
+  // Add/Edit product
+  let editingId = null;
+
+  function openAddProduct() {
+    editingId = null;
+    document.getElementById('modalTitle').textContent = 'Add Product';
+    ['pName','pCategory','pPrice','pStock','pDesc'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('productModal').style.display = 'flex';
+  }
+
+  function editProduct(p) {
+    editingId = p.id;
+    document.getElementById('modalTitle').textContent = 'Edit Product';
+    document.getElementById('pName').value = p.name;
+    document.getElementById('pCategory').value = p.category || '';
+    document.getElementById('pPrice').value = p.price;
+    document.getElementById('pStock').value = p.stock;
+    document.getElementById('pDesc').value = p.description || '';
+    document.getElementById('productModal').style.display = 'flex';
+  }
+
+  function closeProductModal() { document.getElementById('productModal').style.display = 'none'; }
+
+  async function saveProduct() {
+    const body = {
+      name: document.getElementById('pName').value,
+      category: document.getElementById('pCategory').value,
+      price: parseFloat(document.getElementById('pPrice').value),
+      stock: parseInt(document.getElementById('pStock').value),
+      description: document.getElementById('pDesc').value,
+    };
+    try {
+      const url = editingId ? `${PRODUCTS_API}/api/products/${editingId}` : `${PRODUCTS_API}/api/products`;
+      const method = editingId ? 'PUT' : 'POST';
+      const res = await fetch(url, { method, headers: authHeaders(), body: JSON.stringify(body) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Save failed.');
+      showSuccess(editingId ? 'Product updated!' : 'Product added!');
+      closeProductModal();
+      loadProducts();
+      loadStats();
+    } catch (err) { showError(err.message); }
+  }
+
+  async function deleteProduct(id) {
+    if (!confirm('Delete this product?')) return;
+    try {
+      const res = await fetch(`${PRODUCTS_API}/api/products/${id}`, { method: 'DELETE', headers: authHeaders() });
+      if (!res.ok) throw new Error('Delete failed.');
+      showSuccess('Product deleted.');
+      loadProducts(); loadStats();
+    } catch (err) { showError(err.message); }
+  }
+
+  loadStats();
+  loadProducts();
+</script>
+</body>
+</html>
